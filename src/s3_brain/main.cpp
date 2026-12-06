@@ -367,6 +367,14 @@ void loop() {
   // 1. Live Camera Feed on TFT
   if (camViewMode && Serial1.available() >= 2) {
     if (Serial1.read() == 0xAA && Serial1.read() == 0x55) {
+showMatrixIcon(ICON_HEART, CRGB::Green);
+drawDatuliyaFace(HAPPY, 0, false);
+playChirp(700, 1450, 140);
+Serial2.println("H:WAVE_R");
+delay(800);
+showMatrixIcon(ICON_DATULIYA, CRGB::Cyan);
+drawDatuliyaFace(IDLE, 0, false);
+}
 }
 // 6. CLAP REACTION
 if (micAmp > 950) {
@@ -391,4 +399,5 @@ eyeX = dir * 12;
 neckServo.write(90 - (dir * 25));
 drawDatuliyaFace(IDLE, eyeX, false);
 }
-  }
+}
+// === END OF FILE ===
