@@ -11,7 +11,7 @@
 #include <DHT.h>
 #include <ESP32Servo.h>
 #include <FastLED.h>
-#include <driver/i2s.h>
+#include <ESP_I2S.h>
 #include <math.h>
 
 // ==========================================
@@ -19,7 +19,7 @@
 // ==========================================
 const char* WIFI_SSID      = "realme narzo 60 x";
 const char* WIFI_PASS      = "987654321";
-const char* GEMINI_API_KEY = "AQ.Ab8RN6J-MWtRLUow3R7D467Y4aWDDmHL1QKI5pzGScwSmyf_JQ"; 
+const char* GEMINI_API_KEY = "AQ.Ab8RN6J-MWtRLUow3R7D467Y4aWDDmHL1QKI5pzGScwSmyf_JQ"; // Yahan apni AIzaSy... wali API Key dalein
 const char* GEMINI_MODEL   = "gemini-2.5-flash";
 
 // ==========================================
@@ -74,6 +74,7 @@ Adafruit_ST7735 tft = Adafruit_ST7735(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCLK, TFT_RS
 Adafruit_MPU6050 mpu;
 DHT dht(DHT_PIN, DHT11);
 Servo neckServo;
+I2SClass i2sSpk;
 
 enum Mood { IDLE, HAPPY, SHOCK, LISTENING, THINKING };
 bool mpuOK = false;
@@ -192,11 +193,10 @@ void updateBaseLeds(bool sensorAlert, int micAmplitude) {
 }
 
 // ==========================================
-// 5. SPEAKER & DATULIYA FACE + SPLASH SCREEN
+// 5. SPEAKER (ESP_I2S) & DATULIYA FACE
 // ==========================================
 void playChirp(float f1, float f2, int ms) {
   int16_t buf[256];
-  size_t written;
   int total = (16000 * ms) / 1000;
   int pos = 0;
   while (pos < total) {
@@ -205,27 +205,14 @@ void playChirp(float f1, float f2, int ms) {
       float f = f1 + (f2 - f1) * ((float)(pos + i) / total);
       buf[i] = (int16_t)(sin(2.0 * PI * f * (pos + i) / 16000.0) * 6500);
     }
-    i2s_write(I2S_NUM_1, buf, chunk * 2, &written, portMAX_DELAY);
+    i2sSpk.write((uint8_t*)buf, chunk * 2);
     pos += chunk;
   }
 }
 
 void setupAudio() {
-  i2s_config_t cfg = {
-    .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX),
-    .sample_rate = 16000,
-    .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
-    .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
-    .communication_format = I2S_COMM_FORMAT_STAND_I2S,
-    .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
-    .dma_buf_count = 4, .dma_buf_len = 256
-  };
-  i2s_pin_config_t pins = {
-    .bck_io_num = SPK_BCLK, .ws_io_num = SPK_LRC,
-    .data_out_num = SPK_DIN, .data_in_num = I2S_PIN_NO_CHANGE
-  };
-  i2s_driver_install(I2S_NUM_1, &cfg, 0, NULL);
-  i2s_set_pin(I2S_NUM_1, &pins);
+  i2sSpk.setPins(SPK_BCLK, SPK_LRC, SPK_DIN);
+  i2sSpk.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
 }
 
 void showBootBanner() {
@@ -365,114 +352,21 @@ void setup() {
   }
 
   delay(1600);
-drawDatuliyaFace(HAPPY, 0, false);
-delay(600);
-drawDatuliyaFace(IDLE, 0, false);
+  drawDatuliyaFace(HAPPY, 0, false);
+  delay(600);
+  drawDatuliyaFace(IDLE, 0, false);
 }
+
 // ==========================================
 // 7. MAIN LOOP
 // ==========================================
 void loop() {
-unsigned long now = millis();
-int micAmp = abs(analogRead(MIC_PIN) - 1550);
-// 1. Live Camera Feed on TFT (When Cam View Mode is ON)
-if (camViewMode && Serial1.available() >= 2) {
-if (Serial1.read() == 0xAA && Serial1.read() == 0x55) {
-if (Serial1.readBytes((uint8_t *)camFrameBuf, 38400) == 38400) {
-for (int i = 0; i < 19200; i++) {
-camFrameBuf[i] = (camFrameBuf[i] << 8) | (camFrameBuf[i] >> 8);
-}
-tft.drawRGBBitmap(0, 4, camFrameBuf, 160, 120);
-}
-}
-}
-// 2. SILVER FOIL TOUCH SENSORS
-bool headTouched  = (touchRead(TOUCH_HEAD)  > baseHeadTouch  + 6000);
-bool leftTouched  = (touchRead(TOUCH_LEFT)  > baseLeftTouch  + 6000);
-bool rightTouched = (touchRead(TOUCH_RIGHT) > baseRightTouch + 6000);
-if (headTouched) {
-if (headTouchStart == 0) headTouchStart = now;
-if (now - headTouchStart > 1500) {
-headTouchStart = 0;
-camViewMode = !camViewMode;
-Serial1.println(camViewMode ? "C:STREAM:1" : "C:STREAM:0");
-playChirp(1000, 1600, 150);
-if (!camViewMode) drawDatuliyaFace(IDLE, 0, false);
-delay(600);
-}
-} else {
-if (headTouchStart > 0 && (now - headTouchStart < 1500)) {
-showMatrixIcon(ICON_HEART, CRGB::DeepPink);
-drawDatuliyaFace(HAPPY, 0, false);
-playChirp(800, 1500, 150);
-Serial2.println("H:BOTH_UP");
-midLedMode = !midLedMode;
-delay(500);
-showMatrixIcon(ICON_DATULIYA, CRGB::Cyan);
-drawDatuliyaFace(IDLE, 0, false);
-}
-headTouchStart = 0;
-}
-if (leftTouched) {
-showMatrixIcon(ICON_LEFT, CRGB::Yellow);
-neckServo.write(125);
-setWheels(-1, 1);
-updateBaseLeds(false, micAmp);
-delay(350);
-setWheels(0, 0);
-neckServo.write(90);
-showMatrixIcon(ICON_DATULIYA, CRGB::Cyan);
-}
-else if (rightTouched) {
-showMatrixIcon(ICON_RIGHT, CRGB::Yellow);
-neckServo.write(55);
-setWheels(1, -1);
-updateBaseLeds(false, micAmp);
-delay(350);
-setWheels(0, 0);
-neckServo.write(90);
-showMatrixIcon(ICON_DATULIYA, CRGB::Cyan);
-}
-// 3. ULTRASONIC SENSE & RED/BLUE HEADLIGHT ALERT
-long frontDist = readUltrasonic(US_FRONT);
-long edgeDist  = readUltrasonic(US_EDGE);
-bool obstacleDetected = (frontDist < 20) || (edgeDist > 12 && edgeDist < 400);
-if (obstacleDetected) {
-showMatrixIcon(ICON_ALERT, CRGB::Red);
-updateBaseLeds(true, micAmp);
-if (edgeDist > 12 && edgeDist < 400) {
-setWheels(0, 0);
-drawDatuliyaFace(SHOCK, 0, false);
-playChirp(1200, 400, 180);
-setWheels(-1, -1); delay(300);
-setWheels(1, -1);  delay(250);
-setWheels(0, 0);
-drawDatuliyaFace(IDLE, 0, false);
-} else if (autoRoam) {
-setWheels(1, -1); delay(250);
-}
-showMatrixIcon(ICON_DATULIYA, CRGB::Cyan);
-} else {
-updateBaseLeds(false, micAmp);
-if (autoRoam) setWheels(1, 1);
-}
-// 4. GYRO LIFT / TILT REACTION
-if (mpuOK) {
-sensors_event_t a, g, t;
-mpu.getEvent(&a, &g, &t);
-if (abs(a.acceleration.x) > 6.5 || abs(a.acceleration.y) > 6.5) {
-setWheels(0, 0);
-drawDatuliyaFace(SHOCK, 0, false);
-playChirp(800, 1600, 120);
-Serial2.println("H:BOTH_UP");
-delay(700);
-drawDatuliyaFace(IDLE, 0, false);
-}
-}
-// 5. FACE DETECTED FROM CAM (ESP-WHO)
-if (!camViewMode && Serial1.available()) {
-String msg = Serial1.readStringUntil('\n');
-msg.trim();
+  unsigned long now = millis();
+  int micAmp = abs(analogRead(MIC_PIN) - 1550);
+
+  // 1. Live Camera Feed on TFT
+  if (camViewMode && Serial1.available() >= 2) {
+    if (Serial1.read() == 0xAA && Serial1.read() == 0x55) {
 if (msg == "FACE:DETECTED") {
 showMatrixIcon(ICON_HEART, CRGB::Green);
 drawDatuliyaFace(HAPPY, 0, false);
@@ -506,58 +400,4 @@ eyeX = dir * 12;
 neckServo.write(90 - (dir * 25));
 drawDatuliyaFace(IDLE, eyeX, false);
 }
-}
-
----
-
-#### **File 5: `.github/workflows/build.yml`** *(सबसे आखिरी में डालें)*
-
-```yaml
-name: Build Datuliya AI Firmware
-
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
-
-jobs:
-  build_datuliya_os:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install PlatformIO & Esptool
-        run: pip install -U platformio esptool
-
-      - name: Compile All 3 Boards
-        run: pio run
-
-      - name: Merge Binaries for 0x0 Mobile Flash
-        run: |
-          mkdir -p release_zip
-          
-          esptool.py --chip esp32s3 merge_bin -o release_zip/Datuliya_S3_0x0.bin \
-            --flash_mode dio --flash_freq 80m --flash_size 16MB \
-            0x0 .pio/build/esp32s3/bootloader.bin \
-            0x8000 .pio/build/esp32s3/partitions.bin \
-            0x10000 .pio/build/esp32s3/firmware.bin
-
-          esptool.py --chip esp32 merge_bin -o release_zip/Datuliya_CAM_0x0.bin \
-            --flash_mode dio --flash_freq 40m --flash_size 4MB \
-            0x1000 .pio/build/esp32cam/bootloader.bin \
-            0x8000 .pio/build/esp32cam/partitions.bin \
-            0x10000 .pio/build/esp32cam/firmware.bin
-
-          cp .pio/build/nodemcu/firmware.bin release_zip/Datuliya_NodeMCU_0x0.bin
-
-      - name: Upload Ready Firmware ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: Datuliya_Robot_0x0_Firmware
-          path: release_zip/
+  }
