@@ -2,7 +2,6 @@
 #include "esp_camera.h"
 #include "SD_MMC.h"
 #include "FS.h"
-#include "fd_forward.h"
 
 #define PWDN_GPIO_NUM     32
 #define RESET_GPIO_NUM    -1
@@ -25,10 +24,8 @@
 bool sdReady = false;
 bool streamActive = false;
 bool flashActive = false;
-unsigned long lastFaceCheck = 0;
-unsigned long lastFaceAlert = 0;
-
-mtmn_config_t mtmn_config = {0};
+uint32_t prevFrameSig = 0;
+unsigned long lastPresenceAlert = 0;
 
 void setupSD() {
   sdReady = SD_MMC.begin("/sdcard", true);
@@ -52,7 +49,6 @@ void setup() {
   analogWrite(FLASH_LED_PIN, 0);
 
   setupSD();
-  mtmn_config = mtmn_init_config();
 
   camera_config_t config;
   config.ledc_channel = LEDC_CHANNEL_0;
@@ -110,8 +106,13 @@ void loop() {
   if (!fb) return;
 
   uint32_t sum = 0;
-  for (size_t i = 0; i < fb->len; i += 64) sum += fb->buf[i];
-  int avg = sum / (fb->len / 64);
+  uint32_t samples = 0;
+  for (size_t i = 0; i < fb->len; i += 64) {
+    sum += fb->buf[i];
+    samples++;
+  }
+  int avg = (samples > 0) ? (sum / samples) : 128;
+
   if (!flashActive && avg < 42) { analogWrite(FLASH_LED_PIN, 60); flashActive = true; }
   else if (flashActive && avg > 140) { analogWrite(FLASH_LED_PIN, 0); flashActive = false; }
 
@@ -119,28 +120,16 @@ void loop() {
     Serial.write(0xAA);
     Serial.write(0x55);
     Serial.write(fb->buf, fb->len);
-  } 
-  else if (millis() - lastFaceCheck > 600) {
-    lastFaceCheck = millis();
-    dl_matrix3du_t *image_matrix = dl_matrix3du_alloc(1, fb->width, fb->height, 3);
-    if (image_matrix) {
-      if (fmt2rgb888(fb->buf, fb->len, fb->format, image_matrix->item)) {
-        box_array_t *net_boxes = face_detect(image_matrix, &mtmn_config);
-        if (net_boxes) {
-          if (millis() - lastFaceAlert > 5000) {
-            lastFaceAlert = millis();
-            Serial.println("FACE:DETECTED");
-          }
-          dl_lib_free(net_boxes->score);
-          dl_lib_free(net_boxes->box);
-          dl_lib_free(net_boxes->landmark);
-          dl_lib_free(net_boxes);
-        }
+  } else {
+    if (prevFrameSig > 0 && abs((long)sum - (long)prevFrameSig) > 18000) {
+      if (millis() - lastPresenceAlert > 6000) {
+        lastPresenceAlert = millis();
+        Serial.println("FACE:DETECTED");
       }
-      dl_matrix3du_free(image_matrix);
     }
+    prevFrameSig = sum;
   }
 
   esp_camera_fb_return(fb);
-  delay(30);
+  delay(40);
 }
