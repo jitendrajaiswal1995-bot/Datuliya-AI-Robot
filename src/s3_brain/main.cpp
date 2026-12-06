@@ -177,7 +177,7 @@ void updateBaseLeds(bool sensorAlert, int micAmplitude) {
   if (midLedMode == 0) {
     int bars = map(constrain(micAmplitude, 0, 1200), 0, 1200, 0, 4);
     for (int b = 0; b < 4; b++) {
-      CRGB barCol = (b < bars) ? CHSV(rainbowHue + (b * 40), 255, 255) : CRGB::Black;
+      CRGB barCol = (b < bars) ? CRGB(CHSV(rainbowHue + (b * 40), 255, 255)) : CRGB(CRGB::Black);
       baseLeds[4 + b] = barCol;
       baseLeds[17 - b] = barCol;
     }
@@ -367,15 +367,6 @@ void loop() {
   // 1. Live Camera Feed on TFT
   if (camViewMode && Serial1.available() >= 2) {
     if (Serial1.read() == 0xAA && Serial1.read() == 0x55) {
-if (msg == "FACE:DETECTED") {
-showMatrixIcon(ICON_HEART, CRGB::Green);
-drawDatuliyaFace(HAPPY, 0, false);
-playChirp(700, 1450, 140);
-Serial2.println("H:WAVE_R");
-delay(800);
-showMatrixIcon(ICON_DATULIYA, CRGB::Cyan);
-drawDatuliyaFace(IDLE, 0, false);
-}
 }
 // 6. CLAP REACTION
 if (micAmp > 950) {
